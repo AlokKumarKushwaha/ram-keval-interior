@@ -108,3 +108,49 @@ const Storage = {
         } catch (e) {}
     }
 };
+
+// High-Capacity IndexedDB Backup Helper (Holds 100s of MB vs 5MB LocalStorage cap)
+const IDBBackup = {
+    _dbName: "RKIBackupDB",
+    _storeName: "kv",
+    _open() {
+        return new Promise((resolve, reject) => {
+            if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));
+            const req = indexedDB.open(this._dbName, 1);
+            req.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains(this._storeName)) {
+                    db.createObjectStore(this._storeName);
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    },
+    async set(key, val) {
+        try {
+            const db = await this._open();
+            return await new Promise((resolve, reject) => {
+                const tx = db.transaction(this._storeName, "readwrite");
+                tx.objectStore(this._storeName).put(val, key);
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => reject(tx.error);
+            });
+        } catch (e) {
+            return false;
+        }
+    },
+    async get(key) {
+        try {
+            const db = await this._open();
+            return await new Promise((resolve, reject) => {
+                const tx = db.transaction(this._storeName, "readonly");
+                const req = tx.objectStore(this._storeName).get(key);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        } catch (e) {
+            return null;
+        }
+    }
+};

@@ -66,116 +66,311 @@ function writeJSON(file, data) {
     fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
 }
 
-// Cloud Persistence: Commit to GitHub Repository if GITHUB_TOKEN is configured
-async function syncToGitHub(products) {
+function getGitHubConfig() {
     const settings = readJSON(SETTINGS_FILE, DEFAULT_SETTINGS);
-    const token = process.env.GITHUB_TOKEN || settings.githubToken;
-    if (!token) return;
+    const envToken = (process.env.GITHUB_TOKEN || '').trim();
+    const runtimeToken = (settings.githubToken || '').trim();
+    const token = envToken || runtimeToken;
+    const mode = envToken ? 'env' : (runtimeToken ? 'runtime' : 'none');
+    const repo = process.env.GITHUB_REPO || 'AlokKumarKushwaha/ram-keval-interior';
+    return { token, repo, mode };
+}
 
+function sanitizeId(str) {
+    return (str || 'item').toString().replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function saveDataUriToUpload(dataUri, filenameBase) {
+    if (typeof dataUri !== 'string' || !dataUri.startsWith('data:image')) return null;
     try {
-        const repo = process.env.GITHUB_REPO || 'AlokKumarKushwaha/ram-keval-interior';
-        const filePath = 'database/products.json';
-        const url = `https://api.github.com/repos/${repo}/contents/${filePath}`;
-
-        let sha = null;
-        try {
-            const getRes = await fetch(url, {
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Accept': 'application/vnd.github.v3+json',
-                    'User-Agent': 'RamKevalInterior-Server'
-                }
-            });
-            if (getRes.ok) {
-                const getData = await getRes.json();
-                sha = getData.sha;
-            }
-        } catch (e) {
-            console.warn('Could not fetch existing GitHub file SHA:', e.message);
-        }
-
-        // Clean products for Git commit (avoid huge base64 in repo if image files exist)
-        const cleanProds = products.map(p => {
-            const clone = { ...p };
-            return clone;
-        });
-
-        const contentStr = JSON.stringify(cleanProds, null, 2);
-        const contentBase64 = Buffer.from(contentStr).toString('base64');
-
-        const putRes = await fetch(url, {
-            method: 'PUT',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Accept': 'application/vnd.github.v3+json',
-                'User-Agent': 'RamKevalInterior-Server',
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                message: 'Auto-sync furniture catalog from website [skip ci]',
-                content: contentBase64,
-                sha: sha || undefined,
-                branch: 'main'
-            })
-        });
-
-        if (putRes.ok) {
-            console.log('✅ Successfully committed products to GitHub repository!');
-        } else {
-            const errText = await putRes.text();
-            console.error('GitHub API error:', putRes.status, errText);
-        }
-    } catch (err) {
-        console.error('Error syncing products to GitHub:', err);
+        const matches = dataUri.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/s);
+        if (!matches || matches.length < 3) return null;
+        let ext = matches[1].toLowerCase();
+        if (ext === 'jpeg') ext = 'jpg';
+        if (ext.includes('+')) ext = ext.split('+')[0];
+        const safeBase = sanitizeId(filenameBase);
+        const filename = `${safeBase}.${ext}`;
+        const filePath = path.join(UPLOADS_DIR, filename);
+        fs.writeFileSync(filePath, Buffer.from(matches[2], 'base64'));
+        return {
+            filename,
+            urlPath: `/uploads/${filename}`,
+            repoPath: `uploads/${filename}`,
+            diskPath: filePath
+        };
+    } catch (e) {
+        console.error('Failed to save image data URI:', e.message);
+        return null;
     }
 }
 
-async function syncOrdersToGitHub(orders) {
-    const settings = readJSON(SETTINGS_FILE, DEFAULT_SETTINGS);
-    const token = process.env.GITHUB_TOKEN || settings.githubToken;
-    if (!token) return;
+function normalizeProductMedia(rawProd, fallbackId) {
+    const prodId = sanitizeId(rawProd.id || fallbackId);
+    const suffix = Date.now().toString().slice(-6);
+    const writtenFiles = [];
 
-    try {
-        const repo = process.env.GITHUB_REPO || 'AlokKumarKushwaha/ram-keval-interior';
-        const filePath = 'database/orders.json';
-        const url = `https://api.github.com/repos/${repo}/contents/${filePath}`;
+    // 1. Resolve primary image (accept imageBase64, imageData, or inline data URI in image)
+    let mainUrl = typeof rawProd.image === 'string' ? rawProd.image : '';
+    const mainDataUri =
+        (typeof rawProd.imageBase64 === 'string' && rawProd.imageBase64.startsWith('data:image')) ? rawProd.imageBase64 :
+        (typeof rawProd.imageData === 'string' && rawProd.imageData.startsWith('data:image')) ? rawProd.imageData :
+        (mainUrl.startsWith('data:image') ? mainUrl : '');
 
-        let sha = null;
-        try {
-            const getRes = await fetch(url, {
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Accept': 'application/vnd.github.v3+json',
-                    'User-Agent': 'RamKevalInterior-Server'
-                }
-            });
-            if (getRes.ok) {
-                const getData = await getRes.json();
-                sha = getData.sha;
-            }
-        } catch (e) {}
-
-        const contentStr = JSON.stringify(orders, null, 2);
-        const contentBase64 = Buffer.from(contentStr).toString('base64');
-
-        await fetch(url, {
-            method: 'PUT',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Accept': 'application/vnd.github.v3+json',
-                'User-Agent': 'RamKevalInterior-Server',
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                message: 'Auto-sync customer orders from website [skip ci]',
-                content: contentBase64,
-                sha: sha || undefined,
-                branch: 'main'
-            })
-        });
-    } catch (err) {
-        console.error('Error syncing orders to GitHub:', err);
+    if (mainDataUri) {
+        const saved = saveDataUriToUpload(mainDataUri, `${prodId}_main_${suffix}`);
+        if (saved) {
+            mainUrl = saved.urlPath;
+            writtenFiles.push(saved);
+        }
     }
+    if (!mainUrl) {
+        mainUrl = 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=900&q=80';
+    }
+
+    // 2. Resolve angle shots (accept imagesBase64, imagesData, or inline data URIs in images)
+    const sourceAngles =
+        (Array.isArray(rawProd.imagesBase64) && rawProd.imagesBase64.length > 0) ? rawProd.imagesBase64 :
+        (Array.isArray(rawProd.imagesData) && rawProd.imagesData.length > 0) ? rawProd.imagesData :
+        (Array.isArray(rawProd.images) ? rawProd.images : []);
+
+    const finalAngles = [];
+    sourceAngles.forEach((entry, idx) => {
+        if (typeof entry !== 'string' || !entry) return;
+        if (entry.startsWith('data:image')) {
+            // Avoid duplicating exact same file if single-angle upload matches mainDataUri
+            if (mainDataUri && entry === mainDataUri && finalAngles.length === 0 && mainUrl.startsWith('/uploads/')) {
+                finalAngles.push(mainUrl);
+                return;
+            }
+            const saved = saveDataUriToUpload(entry, `${prodId}_angle_${idx + 1}_${suffix}`);
+            if (saved) {
+                finalAngles.push(saved.urlPath);
+                writtenFiles.push(saved);
+            }
+        } else {
+            finalAngles.push(entry);
+        }
+    });
+
+    if (finalAngles.length === 0) {
+        finalAngles.push(mainUrl);
+    }
+
+    const cleanProduct = { ...rawProd };
+    cleanProduct.image = mainUrl;
+    cleanProduct.images = finalAngles;
+    // Strip bloated inline base64 payloads once extracted cleanly to /uploads/
+    if (!cleanProduct.image.startsWith('data:image')) {
+        delete cleanProduct.imageData;
+        delete cleanProduct.imageBase64;
+        delete cleanProduct.imagesData;
+        delete cleanProduct.imagesBase64;
+    }
+
+    return { product: cleanProduct, writtenFiles };
+}
+
+// Serialized GitHub Commit Queue (prevents concurrent SHA conflicts)
+let githubSyncQueue = Promise.resolve();
+function enqueueGitHubSync(taskFn) {
+    const next = githubSyncQueue.then(taskFn, taskFn);
+    githubSyncQueue = next.catch(() => {});
+    return next;
+}
+
+async function githubRequest(url, token, options = {}) {
+    return fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(15000),
+        headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github.v3+json',
+            'User-Agent': 'RamKevalInterior-Server',
+            ...(options.headers || {})
+        }
+    });
+}
+
+async function commitRepoChangesAtomic(repoEntries, message) {
+    const { token, repo, mode } = getGitHubConfig();
+    if (!token) {
+        return { synced: false, mode, error: 'GitHub Token not configured on server' };
+    }
+
+    return enqueueGitHubSync(async () => {
+        const maxAttempts = 2;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                // 1. Get current HEAD commit & tree SHA
+                const refRes = await githubRequest(`https://api.github.com/repos/${repo}/git/ref/heads/main`, token);
+                if (!refRes.ok) {
+                    const txt = await refRes.text();
+                    return { synced: false, mode, error: `GitHub ref read failed (HTTP ${refRes.status}): ${txt}` };
+                }
+                const refData = await refRes.json();
+                const headCommitSha = refData.object.sha;
+
+                const commitRes = await githubRequest(`https://api.github.com/repos/${repo}/git/commits/${headCommitSha}`, token);
+                if (!commitRes.ok) {
+                    const txt = await commitRes.text();
+                    return { synced: false, mode, error: `GitHub commit read failed (HTTP ${commitRes.status}): ${txt}` };
+                }
+                const commitData = await commitRes.json();
+                const baseTreeSha = commitData.tree.sha;
+
+                // Read existing tree paths so unchanged upload files aren't re-uploaded unnecessarily
+                let existingPaths = new Set();
+                try {
+                    const treeListRes = await githubRequest(`https://api.github.com/repos/${repo}/git/trees/${baseTreeSha}?recursive=1`, token);
+                    if (treeListRes.ok) {
+                        const treeListData = await treeListRes.json();
+                        (treeListData.tree || []).forEach(item => existingPaths.add(item.path));
+                    }
+                } catch (e) {}
+
+                // 2. Create blobs for changed files and any missing upload images
+                const treeItems = [];
+                for (const entry of repoEntries) {
+                    if (entry.skipIfExists && existingPaths.has(entry.path)) {
+                        continue;
+                    }
+                    const blobRes = await githubRequest(`https://api.github.com/repos/${repo}/git/blobs`, token, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            content: entry.base64Content,
+                            encoding: 'base64'
+                        })
+                    });
+                    if (!blobRes.ok) {
+                        const txt = await blobRes.text();
+                        return { synced: false, mode, error: `GitHub blob failed for ${entry.path} (HTTP ${blobRes.status}): ${txt}` };
+                    }
+                    const blobData = await blobRes.json();
+                    treeItems.push({
+                        path: entry.path,
+                        mode: '100644',
+                        type: 'blob',
+                        sha: blobData.sha
+                    });
+                }
+
+                if (treeItems.length === 0) {
+                    return { synced: true, mode, skipped: true };
+                }
+
+                // 3. Create new tree & commit
+                const newTreeRes = await githubRequest(`https://api.github.com/repos/${repo}/git/trees`, token, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        base_tree: baseTreeSha,
+                        tree: treeItems
+                    })
+                });
+                if (!newTreeRes.ok) {
+                    const txt = await newTreeRes.text();
+                    return { synced: false, mode, error: `GitHub tree failed (HTTP ${newTreeRes.status}): ${txt}` };
+                }
+                const newTreeData = await newTreeRes.json();
+
+                const newCommitRes = await githubRequest(`https://api.github.com/repos/${repo}/git/commits`, token, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        message,
+                        tree: newTreeData.sha,
+                        parents: [headCommitSha]
+                    })
+                });
+                if (!newCommitRes.ok) {
+                    const txt = await newCommitRes.text();
+                    return { synced: false, mode, error: `GitHub commit create failed (HTTP ${newCommitRes.status}): ${txt}` };
+                }
+                const newCommitData = await newCommitRes.json();
+
+                // 4. Advance main branch ref
+                const patchRes = await githubRequest(`https://api.github.com/repos/${repo}/git/refs/heads/main`, token, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sha: newCommitData.sha })
+                });
+                if (patchRes.ok) {
+                    console.log(`✅ Committed ${treeItems.length} file(s) atomically to GitHub!`);
+                    return { synced: true, mode, commitSha: newCommitData.sha };
+                }
+
+                const patchErr = await patchRes.text();
+                if (patchRes.status === 422 && attempt < maxAttempts) {
+                    console.warn('GitHub ref race (422), retrying atomic commit...');
+                    continue;
+                }
+                return { synced: false, mode, error: `GitHub ref update failed (HTTP ${patchRes.status}): ${patchErr}` };
+            } catch (err) {
+                console.error('Error in commitRepoChangesAtomic:', err.message);
+                return { synced: false, mode, error: err.message };
+            }
+        }
+        return { synced: false, mode, error: 'GitHub sync retry exhausted' };
+    });
+}
+
+async function syncToGitHub(products, options = {}) {
+    const entries = [];
+    const seenUploadPaths = new Set();
+
+    // Ensure every /uploads/* image referenced by any active product exists in GitHub
+    (products || []).forEach(p => {
+        const urls = [p.image, ...(Array.isArray(p.images) ? p.images : [])];
+        urls.forEach(u => {
+            if (typeof u !== 'string' || !u.startsWith('/uploads/')) return;
+            const filename = path.basename(u);
+            const repoPath = `uploads/${filename}`;
+            if (seenUploadPaths.has(repoPath)) return;
+            const diskPath = path.join(UPLOADS_DIR, filename);
+            if (fs.existsSync(diskPath)) {
+                seenUploadPaths.add(repoPath);
+                const isExplicitNew = Array.isArray(options.forceUploadPaths) && options.forceUploadPaths.includes(repoPath);
+                entries.push({
+                    path: repoPath,
+                    base64Content: fs.readFileSync(diskPath).toString('base64'),
+                    skipIfExists: !isExplicitNew
+                });
+            }
+        });
+    });
+
+    entries.push({
+        path: 'database/products.json',
+        base64Content: Buffer.from(JSON.stringify(products, null, 2), 'utf8').toString('base64'),
+        skipIfExists: false
+    });
+
+    if (options.includeDeleted && fs.existsSync(DELETED_PRODUCTS_FILE)) {
+        entries.push({
+            path: 'database/deleted_products.json',
+            base64Content: fs.readFileSync(DELETED_PRODUCTS_FILE).toString('base64'),
+            skipIfExists: false
+        });
+    }
+
+    return commitRepoChangesAtomic(entries, 'Auto-sync furniture catalog & photos from website [skip ci]');
+}
+
+async function syncOrdersToGitHub(orders, options = {}) {
+    const entries = [{
+        path: 'database/orders.json',
+        base64Content: Buffer.from(JSON.stringify(orders, null, 2), 'utf8').toString('base64'),
+        skipIfExists: false
+    }];
+    if (options.includeDeleted && fs.existsSync(DELETED_ORDERS_FILE)) {
+        entries.push({
+            path: 'database/deleted_orders.json',
+            base64Content: fs.readFileSync(DELETED_ORDERS_FILE).toString('base64'),
+            skipIfExists: false
+        });
+    }
+    return commitRepoChangesAtomic(entries, 'Auto-sync customer orders from website [skip ci]');
 }
 
 // MIME Types Map
@@ -298,69 +493,30 @@ const server = http.createServer(async (req, res) => {
                 return sendJSON(res, 400, { error: 'Title and price are required' });
             }
 
-            let imagePath = body.image || 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=900&q=80';
-            const savedAngleImages = [];
-
-            // If base64 photo is uploaded, save to disk
-            if (body.imageBase64 && body.imageBase64.startsWith('data:image')) {
-                try {
-                    const matches = body.imageBase64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-                    if (matches && matches.length === 3) {
-                        const ext = matches[1].split('/')[1] || 'jpg';
-                        const filename = `furniture_${Date.now()}.${ext}`;
-                        const filePath = path.join(UPLOADS_DIR, filename);
-                        fs.writeFileSync(filePath, Buffer.from(matches[2], 'base64'));
-                        imagePath = `/uploads/${filename}`;
-                    }
-                } catch (e) {
-                    console.error('Failed to save uploaded image file:', e);
-                }
-            }
-
-            // Save individual angle shots if provided in imagesBase64
-            if (Array.isArray(body.imagesBase64) && body.imagesBase64.length > 0) {
-                body.imagesBase64.forEach((b64, idx) => {
-                    if (b64 && b64.startsWith('data:image')) {
-                        try {
-                            const matches = b64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-                            if (matches && matches.length === 3) {
-                                const ext = matches[1].split('/')[1] || 'jpg';
-                                const filename = `angle_${Date.now()}_${idx}.${ext}`;
-                                const filePath = path.join(UPLOADS_DIR, filename);
-                                fs.writeFileSync(filePath, Buffer.from(matches[2], 'base64'));
-                                savedAngleImages.push(`/uploads/${filename}`);
-                            }
-                        } catch (err) {
-                            console.error('Failed to save angle shot:', err);
-                        }
-                    } else if (typeof b64 === 'string' && b64.startsWith('http')) {
-                        savedAngleImages.push(b64);
-                    }
-                });
-            } else if (Array.isArray(body.images) && body.images.length > 0) {
-                savedAngleImages.push(...body.images);
-            }
-
-            const newProduct = {
-                id: body.id || ('rk-' + Date.now().toString().slice(-6)),
+            const newProdId = body.id || ('rk-' + Date.now().toString().slice(-6));
+            const rawProd = {
+                id: newProdId,
                 title: body.title,
                 category: body.category || 'Custom Furniture',
                 price: Number(body.price) || 0,
                 woodType: body.woodType || 'Solid Wood',
                 dimensions: body.dimensions || '',
                 finish: body.finish || '',
-                image: imagePath,
-                imageData: (body.imageBase64 && body.imageBase64.startsWith('data:image')) ? body.imageBase64 : (body.imageData || ''),
-                images: savedAngleImages.length > 0 ? savedAngleImages : [imagePath],
-                imagesData: (Array.isArray(body.imagesBase64) && body.imagesBase64.length > 0) ? body.imagesBase64 : (body.imagesData || []),
+                image: body.image,
+                imageBase64: body.imageBase64,
+                imageData: body.imageData,
+                images: body.images,
+                imagesBase64: body.imagesBase64,
+                imagesData: body.imagesData,
                 description: body.description || '',
                 badge: body.badge || 'Artisan Craft',
                 inStock: true,
-                createdAt: new Date().toISOString()
+                createdAt: body.createdAt || new Date().toISOString()
             };
 
+            const { product: newProduct, writtenFiles } = normalizeProductMedia(rawProd, newProdId);
+
             const products = readJSON(PRODUCTS_FILE, DEFAULT_PRODUCTS);
-            // Replace if ID already exists, otherwise unshift
             const existingIdx = products.findIndex(p => p.id === newProduct.id);
             if (existingIdx >= 0) {
                 products[existingIdx] = newProduct;
@@ -369,62 +525,61 @@ const server = http.createServer(async (req, res) => {
             }
 
             writeJSON(PRODUCTS_FILE, products);
-            syncToGitHub(products);
+            const syncRes = await syncToGitHub(products, {
+                forceUploadPaths: writtenFiles.map(f => f.repoPath)
+            });
 
-            return sendJSON(res, 201, { success: true, product: newProduct });
+            return sendJSON(res, 201, {
+                success: true,
+                product: newProduct,
+                githubSynced: syncRes.synced,
+                githubError: syncRes.error || null,
+                cloudSyncMode: syncRes.mode
+            });
         }
     }
 
-    // Batch Products Sync (Re-hydration Endpoint from LocalStorage)
+    // Batch Products Sync (Re-hydration Endpoint from LocalStorage / IndexedDB)
     if (pathname === '/api/products/sync' && method === 'POST') {
         const body = await parseBody(req);
         const incoming = Array.isArray(body.products) ? body.products : [];
         if (incoming.length === 0) {
-            return sendJSON(res, 200, { success: true, count: 0 });
+            const cfg = getGitHubConfig();
+            return sendJSON(res, 200, { success: true, count: 0, githubSynced: Boolean(cfg.token), cloudSyncMode: cfg.mode });
         }
 
         const products = readJSON(PRODUCTS_FILE, DEFAULT_PRODUCTS);
         const deletedIds = readJSON(DELETED_PRODUCTS_FILE, []);
         let addedCount = 0;
+        const allWrittenPaths = [];
 
         incoming.forEach(inc => {
             if (!inc.id || !inc.title) return;
-            // CRITICAL: If this item was deleted by the user/client, NEVER resurrect it!
             if (deletedIds.includes(inc.id)) return;
             const idx = products.findIndex(p => p.id === inc.id);
 
-            // Re-create image file in /uploads/ if imageData base64 exists
-            let finalImage = inc.image;
-            if (inc.imageData && inc.imageData.startsWith('data:image')) {
-                try {
-                    const m = inc.imageData.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-                    if (m && m.length === 3) {
-                        const ext = m[1].split('/')[1] || 'jpg';
-                        const filename = `furniture_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
-                        fs.writeFileSync(path.join(UPLOADS_DIR, filename), Buffer.from(m[2], 'base64'));
-                        finalImage = `/uploads/${filename}`;
-                    }
-                } catch (e) {}
-            }
-
-            const itemToSave = {
-                ...inc,
-                image: finalImage || inc.image,
-                imageData: inc.imageData || '',
-                images: inc.images || [finalImage || inc.image]
-            };
+            const { product: cleanInc, writtenFiles } = normalizeProductMedia(inc, inc.id);
+            writtenFiles.forEach(f => allWrittenPaths.push(f.repoPath));
 
             if (idx >= 0) {
-                products[idx] = itemToSave;
+                products[idx] = cleanInc;
             } else {
-                products.unshift(itemToSave);
+                products.unshift(cleanInc);
                 addedCount++;
             }
         });
 
         writeJSON(PRODUCTS_FILE, products);
-        syncToGitHub(products);
-        return sendJSON(res, 200, { success: true, count: addedCount, total: products.length });
+        const syncRes = await syncToGitHub(products, { forceUploadPaths: allWrittenPaths });
+        return sendJSON(res, 200, {
+            success: true,
+            count: addedCount,
+            total: products.length,
+            products,
+            githubSynced: syncRes.synced,
+            githubError: syncRes.error || null,
+            cloudSyncMode: syncRes.mode
+        });
     }
 
     // Deleted Products List Endpoint (Tombstone Registry)
@@ -445,71 +600,38 @@ const server = http.createServer(async (req, res) => {
 
         if (method === 'PUT') {
             const body = await parseBody(req);
-            let updatedImage = body.image || products[index].image;
-            let updatedImageData = products[index].imageData || '';
-            let updatedAngleImages = products[index].images || [];
-
-            // Check if updated image is base64
-            if (body.imageBase64 && body.imageBase64.startsWith('data:image')) {
-                try {
-                    const matches = body.imageBase64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-                    if (matches && matches.length === 3) {
-                        const ext = matches[1].split('/')[1] || 'jpg';
-                        const filename = `furniture_${Date.now()}.${ext}`;
-                        fs.writeFileSync(path.join(UPLOADS_DIR, filename), Buffer.from(matches[2], 'base64'));
-                        updatedImage = `/uploads/${filename}`;
-                        updatedImageData = body.imageBase64;
-                    }
-                } catch (e) {
-                    console.error('Image update error:', e);
-                }
-            }
-
-            // Check if multiple angle images were updated
-            if (Array.isArray(body.imagesBase64) && body.imagesBase64.length > 0) {
-                const newAngles = [];
-                body.imagesBase64.forEach((b64, idx) => {
-                    if (b64 && b64.startsWith('data:image')) {
-                        try {
-                            const matches = b64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-                            if (matches && matches.length === 3) {
-                                const ext = matches[1].split('/')[1] || 'jpg';
-                                const filename = `angle_${Date.now()}_${idx}.${ext}`;
-                                fs.writeFileSync(path.join(UPLOADS_DIR, filename), Buffer.from(matches[2], 'base64'));
-                                newAngles.push(`/uploads/${filename}`);
-                            }
-                        } catch (err) {
-                            console.error('Angle update error:', err);
-                        }
-                    } else if (typeof b64 === 'string') {
-                        newAngles.push(b64);
-                    }
-                });
-                if (newAngles.length > 0) {
-                    updatedAngleImages = newAngles;
-                }
-            } else if (Array.isArray(body.images)) {
-                updatedAngleImages = body.images;
-            }
-
-            products[index] = {
+            const merged = {
                 ...products[index],
                 title: body.title || products[index].title,
                 category: body.category || products[index].category,
-                price: Number(body.price) !== undefined ? Number(body.price) : products[index].price,
-                woodType: body.woodType || products[index].woodType,
-                dimensions: body.dimensions || products[index].dimensions,
-                finish: body.finish || products[index].finish,
-                description: body.description || products[index].description,
-                image: updatedImage,
-                imageData: updatedImageData || products[index].imageData,
-                images: updatedAngleImages.length > 0 ? updatedAngleImages : [updatedImage],
+                price: (body.price !== undefined && body.price !== '') ? Number(body.price) : products[index].price,
+                woodType: body.woodType !== undefined ? body.woodType : products[index].woodType,
+                dimensions: body.dimensions !== undefined ? body.dimensions : products[index].dimensions,
+                finish: body.finish !== undefined ? body.finish : products[index].finish,
+                description: body.description !== undefined ? body.description : products[index].description,
+                image: body.image || products[index].image,
+                imageBase64: body.imageBase64,
+                imageData: body.imageData,
+                images: Array.isArray(body.images) ? body.images : products[index].images,
+                imagesBase64: body.imagesBase64,
+                imagesData: body.imagesData,
                 inStock: body.inStock !== undefined ? body.inStock : products[index].inStock
             };
 
+            const { product: updatedProd, writtenFiles } = normalizeProductMedia(merged, prodId);
+            products[index] = updatedProd;
+
             writeJSON(PRODUCTS_FILE, products);
-            syncToGitHub(products);
-            return sendJSON(res, 200, { success: true, product: products[index] });
+            const syncRes = await syncToGitHub(products, {
+                forceUploadPaths: writtenFiles.map(f => f.repoPath)
+            });
+            return sendJSON(res, 200, {
+                success: true,
+                product: products[index],
+                githubSynced: syncRes.synced,
+                githubError: syncRes.error || null,
+                cloudSyncMode: syncRes.mode
+            });
         }
 
         if (method === 'DELETE') {
@@ -523,8 +645,15 @@ const server = http.createServer(async (req, res) => {
                 writeJSON(DELETED_PRODUCTS_FILE, deletedIds);
             }
 
-            syncToGitHub(products);
-            return sendJSON(res, 200, { success: true, message: 'Deleted successfully', deleted });
+            const syncRes = await syncToGitHub(products, { includeDeleted: true });
+            return sendJSON(res, 200, {
+                success: true,
+                message: 'Deleted successfully',
+                deleted,
+                githubSynced: syncRes.synced,
+                githubError: syncRes.error || null,
+                cloudSyncMode: syncRes.mode
+            });
         }
     }
 
@@ -604,7 +733,7 @@ const server = http.createServer(async (req, res) => {
         });
 
         writeJSON(ORDERS_FILE, orders);
-        syncOrdersToGitHub(orders);
+        await syncOrdersToGitHub(orders);
         return sendJSON(res, 200, { success: true, count: addedCount, total: orders.length });
     }
 
@@ -673,7 +802,7 @@ const server = http.createServer(async (req, res) => {
             deleted = orders.splice(index, 1)[0];
             writeJSON(ORDERS_FILE, orders);
         }
-        syncOrdersToGitHub(orders);
+        syncOrdersToGitHub(orders, { includeDeleted: true });
         return sendJSON(res, 200, { success: true, message: 'Order permanently deleted', deleted });
     }
 
@@ -693,18 +822,32 @@ const server = http.createServer(async (req, res) => {
         });
     }
 
-    // 5. Settings API
+    // 5. Settings API (Sanitized: never expose raw githubToken in GET response)
     if (pathname === '/api/settings') {
         if (method === 'GET') {
             const settings = readJSON(SETTINGS_FILE, DEFAULT_SETTINGS);
-            return sendJSON(res, 200, settings);
+            const cfg = getGitHubConfig();
+            const safeSettings = { ...settings };
+            delete safeSettings.githubToken;
+            safeSettings.hasGithubToken = Boolean(cfg.token);
+            safeSettings.cloudSyncMode = cfg.mode;
+            return sendJSON(res, 200, safeSettings);
         }
         if (method === 'POST' || method === 'PUT') {
             const body = await parseBody(req);
             const current = readJSON(SETTINGS_FILE, DEFAULT_SETTINGS);
-            const updated = { ...current, ...body };
+            const nextToken = (typeof body.githubToken === 'string' && body.githubToken.trim())
+                ? body.githubToken.trim()
+                : (current.githubToken || '');
+            const updated = { ...current, ...body, githubToken: nextToken };
             writeJSON(SETTINGS_FILE, updated);
-            return sendJSON(res, 200, { success: true, settings: updated });
+
+            const cfg = getGitHubConfig();
+            const safeSettings = { ...updated };
+            delete safeSettings.githubToken;
+            safeSettings.hasGithubToken = Boolean(cfg.token);
+            safeSettings.cloudSyncMode = cfg.mode;
+            return sendJSON(res, 200, { success: true, settings: safeSettings });
         }
     }
 
@@ -719,30 +862,51 @@ const server = http.createServer(async (req, res) => {
         }
 
         try {
-            const testRes = await fetch(`https://api.github.com/repos/${repo}`, {
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Accept': 'application/vnd.github.v3+json',
-                    'User-Agent': 'RamKevalInterior-Server'
-                }
-            });
+            const testRes = await githubRequest(`https://api.github.com/repos/${repo}`, token);
 
             if (testRes.ok) {
                 const repoData = await testRes.json();
-                // Token is verified! Save it to settings.json
+                if (repoData.permissions && repoData.permissions.push === false) {
+                    return sendJSON(res, 403, {
+                        success: false,
+                        error: 'GitHub Token does not have write/repo permission! Please tick the "repo" scope when creating the token.'
+                    });
+                }
+
+                // Token is verified! Save it to settings.json for current runtime
                 const current = readJSON(SETTINGS_FILE, DEFAULT_SETTINGS);
                 current.githubToken = token;
                 writeJSON(SETTINGS_FILE, current);
 
-                // Run immediate cloud sync of both products and orders
-                const products = readJSON(PRODUCTS_FILE, DEFAULT_PRODUCTS);
+                // Normalize any inline base64 images on disk before committing to GitHub
+                const rawProducts = readJSON(PRODUCTS_FILE, DEFAULT_PRODUCTS);
+                const writtenPaths = [];
+                const cleanProducts = rawProducts.map(p => {
+                    const norm = normalizeProductMedia(p, p.id);
+                    norm.writtenFiles.forEach(f => writtenPaths.push(f.repoPath));
+                    return norm.product;
+                });
+                writeJSON(PRODUCTS_FILE, cleanProducts);
+
                 const orders = readJSON(ORDERS_FILE, DEFAULT_ORDERS);
-                syncToGitHub(products);
-                syncOrdersToGitHub(orders);
+                const prodSync = await syncToGitHub(cleanProducts, {
+                    includeDeleted: true,
+                    forceUploadPaths: writtenPaths
+                });
+                const ordSync = await syncOrdersToGitHub(orders, { includeDeleted: true });
+
+                if (!prodSync.synced) {
+                    return sendJSON(res, 500, {
+                        success: false,
+                        error: prodSync.error || 'Token verified, but failed to write commit to GitHub.'
+                    });
+                }
 
                 return sendJSON(res, 200, {
                     success: true,
-                    message: `Connected successfully to GitHub repo "${repoData.full_name}"! Products and orders are now permanently backed up.`
+                    cloudSyncMode: getGitHubConfig().mode,
+                    ordersSynced: ordSync.synced,
+                    message: `Connected & Synced all ${cleanProducts.length} furniture item(s) to GitHub repo "${repoData.full_name}"!`
                 });
             } else {
                 const errData = await testRes.json().catch(() => ({}));
@@ -759,18 +923,48 @@ const server = http.createServer(async (req, res) => {
     // 6. Backup Restore API
     if (pathname === '/api/backup/restore' && method === 'POST') {
         const body = await parseBody(req);
+        const writtenPaths = [];
+        let restoredProducts = null;
+        let restoredOrders = null;
+
         if (body.products && Array.isArray(body.products)) {
-            writeJSON(PRODUCTS_FILE, body.products);
+            restoredProducts = body.products.map(p => {
+                const norm = normalizeProductMedia(p, p.id || ('rk-' + Date.now().toString().slice(-6)));
+                norm.writtenFiles.forEach(f => writtenPaths.push(f.repoPath));
+                return norm.product;
+            });
+            writeJSON(PRODUCTS_FILE, restoredProducts);
             writeJSON(DELETED_PRODUCTS_FILE, []);
         }
         if (body.orders && Array.isArray(body.orders)) {
-            writeJSON(ORDERS_FILE, body.orders);
+            restoredOrders = body.orders;
+            writeJSON(ORDERS_FILE, restoredOrders);
             writeJSON(DELETED_ORDERS_FILE, []);
         }
         if (body.shop && typeof body.shop === 'object') {
-            writeJSON(SETTINGS_FILE, body.shop);
+            const current = readJSON(SETTINGS_FILE, DEFAULT_SETTINGS);
+            const mergedShop = {
+                ...current,
+                ...body.shop,
+                githubToken: (body.shop.githubToken && body.shop.githubToken.trim()) || current.githubToken || ''
+            };
+            writeJSON(SETTINGS_FILE, mergedShop);
         }
-        return sendJSON(res, 200, { success: true, message: 'Backup successfully restored to database!' });
+
+        let prodSync = { synced: false };
+        if (restoredProducts) {
+            prodSync = await syncToGitHub(restoredProducts, { includeDeleted: true, forceUploadPaths: writtenPaths });
+        }
+        if (restoredOrders) {
+            await syncOrdersToGitHub(restoredOrders, { includeDeleted: true });
+        }
+
+        return sendJSON(res, 200, {
+            success: true,
+            githubSynced: prodSync.synced,
+            githubError: prodSync.error || null,
+            message: 'Backup successfully restored to database!'
+        });
     }
 
     // -------------------------------------------------------------

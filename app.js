@@ -69,7 +69,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // Fetch Products Function (Server Master + Offline Fallback)
     async function loadProducts() {
-        let serverProducts = [];
+        let serverProducts = null;
         try {
             const res = await fetch("/api/products");
             if (res.ok) {

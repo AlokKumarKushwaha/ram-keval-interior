@@ -68,6 +68,9 @@
         </header>
 
         <div class="container" style="padding-top: 24px; padding-bottom: 60px;">
+            <!-- Live Cloud Sync Status Alert Banner -->
+            <div id="globalCloudSyncAlert" style="display: none; padding: 12px 16px; border-radius: 10px; margin-bottom: 18px; font-size: 0.88rem; line-height: 1.45; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;"></div>
+
             <!-- Top Metric Stats Cards -->
             <div class="admin-stats-grid">
                 <div class="stat-card">
@@ -398,7 +401,8 @@
                             </label>
                             
                             <p style="font-size: 0.8rem; color: #444; margin: 6px 0 10px 0; line-height: 1.45;">
-                                <strong>डेटा 15-20 मिनट में क्यों गायब होता है?</strong> Render का फ्री सर्वर 15 मिनट बाद स्लीप हो जाता है। अगर GitHub Token सेट है, तो आपका हर नया फर्नीचर सीधे <code>AlokKumarKushwaha/ram-keval-interior</code> GitHub रिपॉजिटरी में हमेशा के लिए सेव हो जाएगा और <strong>कभी डिलीट नहीं होगा</strong>।
+                                <strong>डेटा कभी गायब न हो इसके लिए:</strong> जब GitHub Token सेट होता है, तो आपका हर नया फर्नीचर और उसकी फोटो सीधे <code>AlokKumarKushwaha/ram-keval-interior</code> GitHub रिपॉजिटरी में सेव हो जाती है।<br>
+                                <span style="color: #8b4513;"><strong>महत्वपूर्ण:</strong> 100% आजीवन सुरक्षा (ताकि कोड अपडेट होने पर भी टोकन न हटे) के लिए यही टोकन Render Dashboard ➔ Environment Variables में <code>GITHUB_TOKEN</code> नाम से भी सेव करें।</span>
                             </p>
 
                             <div style="margin-bottom: 10px;">
@@ -549,7 +553,7 @@
     </div>
 
     <!-- Scripts -->
-    <script src="data.js"></script>
-    <script src="admin.js"></script>
+    <script src="data.js?v=20261206_1"></script>
+    <script src="admin.js?v=20261206_1"></script>
 </body>
 </html>

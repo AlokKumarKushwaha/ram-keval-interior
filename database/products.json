@@ -1,1 +1,73 @@
-[]
+[
+  {
+    "id": "rk-070466",
+    "title": "WARDROBE WITH OPEN STORAGE",
+    "category": "Office",
+    "price": 119000,
+    "badge": "",
+    "woodType": "Ply with laminate Finish",
+    "dimensions": "8ft *12ft",
+    "finish": "Mat Finish",
+    "description": "",
+    "image": "/uploads/rk-070466_main.jpg",
+    "images": [
+      "/uploads/rk-070466_angle_1.jpg",
+      "/uploads/rk-070466_angle_2.jpg",
+      "/uploads/rk-070466_angle_3.jpg",
+      "/uploads/rk-070466_angle_4.jpg"
+    ],
+    "inStock": true,
+    "createdAt": "2026-10-17T17:27:50.467Z"
+  },
+  {
+    "id": "rk-469092",
+    "title": "Shoe Rack",
+    "category": "Custom Furniture",
+    "price": 22500,
+    "badge": "New Design",
+    "woodType": "Ply with laminate Finish",
+    "dimensions": "4ft*3ft",
+    "finish": "Double Drawer With Door",
+    "description": "",
+    "image": "/uploads/rk-469092_main.jpg",
+    "images": [
+      "/uploads/rk-469092_angle_1.jpg"
+    ],
+    "inStock": true,
+    "createdAt": "2026-10-23T02:44:29.095Z"
+  },
+  {
+    "id": "rk-479342",
+    "title": "Morden TV UNIT",
+    "category": "Living Room",
+    "price": 60000,
+    "badge": "New Design",
+    "woodType": "Ply with laminate Finish",
+    "dimensions": "8ft *6ft",
+    "finish": "",
+    "description": "Here is your Modern TV Unit 2D Design with laminate finish and four equal-sized drawers.\n\n* Overall width: 8 ft (96 inches)\n\n* Overall height: 6 ft 6 in (78 inches)\n\n* TV panel: Marble-finish laminate with warm LED lighting\n\n* Side panels and shelves: Walnut wood laminate\n\n* Drawers: 4 equal drawers, 24 inches each\n\n* Cabinet depth: 10 inches",
+    "image": "/uploads/rk-479342_main.jpg",
+    "images": [
+      "/uploads/rk-479342_angle_1.jpg"
+    ],
+    "inStock": true,
+    "createdAt": "2026-10-29T01:14:39.346Z"
+  },
+  {
+    "id": "rk-606079",
+    "title": "Reception Table",
+    "category": "Office",
+    "price": 30000,
+    "badge": "New Design",
+    "woodType": "Ply with laminate Finish",
+    "dimensions": "6'*2'6\"*1'6\"",
+    "finish": "Double Drawer With Door",
+    "description": "",
+    "image": "/uploads/rk-606079_main.jpg",
+    "images": [
+      "/uploads/rk-606079_angle_1.jpg"
+    ],
+    "inStock": true,
+    "createdAt": "2026-11-26T12:36:46.080Z"
+  }
+]
